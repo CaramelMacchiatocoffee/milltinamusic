@@ -2,6 +2,8 @@
 
 网易云音乐第三方 Android 客户端，Kotlin + 原生 View 编写，界面支持中文 / English。
 
+下载：[Releases](https://github.com/CaramelMacchiatocoffee/milltinamusic/releases/latest) 里的 APK，需要 Android 13 及以上。
+
 | 首页 | 心动模式 | 设置 |
 |---|---|---|
 | <img src="docs/screenshots/home.jpg" width="260"> | <img src="docs/screenshots/heartbeat.jpg" width="260"> | <img src="docs/screenshots/settings.jpg" width="260"> |
