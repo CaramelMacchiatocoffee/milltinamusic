@@ -1,0 +1,15 @@
+.gradle/
+build/
+app/build/
+local.properties
+.idea/
+*.iml
+captures/
+
+# signing: key.properties holds the keystore passwords
+key.properties
+*.jks
+*.keystore
+
+# NetEase's 梵高星空 player decoration (paid, NetEase's artwork): never published
+app/src/main/assets/skin/
