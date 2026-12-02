@@ -8,7 +8,7 @@
 |---|---|---|
 | <img src="docs/screenshots/home.jpg" width="260"> | <img src="docs/screenshots/heartbeat.jpg" width="260"> | <img src="docs/screenshots/settings.jpg" width="260"> |
 
-心动模式截图里的「梵高星空」播放器是网易云的付费装扮，素材不在本仓库里，见下方说明。
+心动模式截图里的「梵高星空」播放器是网易云的付费装扮，素材不在本仓库里。
 
 ## 功能
 
@@ -37,13 +37,6 @@ storePassword=...
 keyAlias=...
 keyPassword=...
 ```
-
-## 说明
-
-- 登录：网页登录网易云账号，或在设置里粘贴 `MUSIC_U`。
-- 在海外 IP 或开着 VPN 时，网易云会让歌曲显示「无法播放」：把本 app 加进 VPN 的绕过列表即可。
-- 「梵高星空」播放器装扮的图片和视频属于网易云，本仓库不包含。不放素材时播放器使用简洁样式（模糊封面背景），设置里也不会出现这个选项。素材放在 `app/src/main/assets/skin/starry/` 时才会启用。
-- 本项目与网易云音乐无关，仅供学习交流，请支持正版。
 
 ## License
 
