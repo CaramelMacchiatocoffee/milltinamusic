@@ -465,6 +465,56 @@ fun MainActivity.playlistRow(p: Playlist, card: Boolean = false, first: Boolean 
     tapShade({ openPlaylist(p, cover) })
 }
 
+/** A search result artist: cover, name, album/song counts. */
+fun MainActivity.artistRow(a: Artist): View = row {
+    setPadding(14.dp, 0, 14.dp, 0)
+    val cover = CoverView(context, 46)
+    cover.set(a.cover)
+    addView(cover, linLp(46.dp, 46.dp))
+    addView(col {
+        addView(text(a.name, 14f, C.fg, lines = 1), linLp())
+        val sub = listOfNotNull(
+            if (a.albumSize > 0) L("${Fmt.count(a.albumSize)} albums", "${Fmt.count(a.albumSize)}张专辑") else null,
+            if (a.musicSize > 0) L("${Fmt.count(a.musicSize)} songs", "${Fmt.count(a.musicSize)}首歌曲") else null,
+        ).joinToString(" · ")
+        if (sub.isNotEmpty()) addView(text(sub, 12f, C.muted, lines = 1), linLp().apply { topMargin = 3.dp })
+    }, linLp(0, WRAP, 1f).apply { marginStart = 12.dp })
+    layoutParams = ViewGroup.LayoutParams(MATCH, 60.dp)
+    tapShade({
+        openList(
+            { Api.artist(a.id) },
+            "artist:${a.id}",
+            SongList(a.name, null, a.cover, ArrayList<Song>(), "artist:${a.id}"),
+            cover,
+        )
+    })
+}
+
+/** A search result album: cover, name, artist and song count. */
+fun MainActivity.albumRow(al: Album): View = row {
+    setPadding(14.dp, 0, 14.dp, 0)
+    val cover = CoverView(context, 46)
+    cover.set(al.cover)
+    addView(cover, linLp(46.dp, 46.dp))
+    addView(col {
+        addView(text(al.name, 14f, C.fg, lines = 1), linLp())
+        val sub = listOfNotNull(
+            al.artist,
+            if (al.count > 0) L("${al.count} songs", "${al.count}首") else null,
+        ).joinToString(" · ")
+        if (sub.isNotEmpty()) addView(text(sub, 12f, C.muted, lines = 1), linLp().apply { topMargin = 3.dp })
+    }, linLp(0, WRAP, 1f).apply { marginStart = 12.dp })
+    layoutParams = ViewGroup.LayoutParams(MATCH, 60.dp)
+    tapShade({
+        openList(
+            { Api.album(al.id) },
+            "album:${al.id}",
+            SongList(al.name, al.artist, al.cover, ArrayList<Song>(), "album:${al.id}"),
+            cover,
+        )
+    })
+}
+
 /** Your own and saved playlists sit on one grey block, rows touching; search results stay plain rows. */
 class PlaylistItem(private val act: MainActivity, private val p: Playlist, private val card: Boolean = false,
                    private val first: Boolean = true, private val last: Boolean = true) : Item(if (card) 111 else 110) {
@@ -476,6 +526,30 @@ class PlaylistItem(private val act: MainActivity, private val p: Playlist, priva
         val f = v as FrameLayout
         f.removeAllViews()
         f.addView(act.playlistRow(p, card, first, last), FrameLayout.LayoutParams(MATCH, MATCH))
+    }
+}
+
+/** A search result artist row. */
+class ArtistItem(private val act: MainActivity, private val a: Artist) : Item(120) {
+    override fun create(parent: ViewGroup): View = FrameLayout(parent.context).apply {
+        layoutParams = ViewGroup.LayoutParams(MATCH, 60.dp)
+    }
+    override fun bind(v: View, pos: Int) {
+        val f = v as FrameLayout
+        f.removeAllViews()
+        f.addView(act.artistRow(a), FrameLayout.LayoutParams(MATCH, MATCH))
+    }
+}
+
+/** A search result album row. */
+class AlbumItem(private val act: MainActivity, private val al: Album) : Item(130) {
+    override fun create(parent: ViewGroup): View = FrameLayout(parent.context).apply {
+        layoutParams = ViewGroup.LayoutParams(MATCH, 60.dp)
+    }
+    override fun bind(v: View, pos: Int) {
+        val f = v as FrameLayout
+        f.removeAllViews()
+        f.addView(act.albumRow(al), FrameLayout.LayoutParams(MATCH, MATCH))
     }
 }
 

@@ -3,7 +3,29 @@ package com.blatant.music
 import org.json.JSONArray
 import org.json.JSONObject
 
-class Artist(val id: Long, val name: String)
+class Artist(
+    val id: Long,
+    val name: String,
+    val cover: String? = null,
+    val albumSize: Int = 0,
+    val musicSize: Int = 0,
+) {
+    companion object {
+        fun from(m: JSONObject) = Artist(
+            id = m.optLong("id"),
+            name = m.optString("name"),
+            cover = m.str("picUrl") ?: m.str("img1v1Url"),
+            albumSize = m.optInt("albumSize"),
+            musicSize = m.optInt("musicSize"),
+        )
+
+        fun list(a: JSONArray?): List<Artist> =
+            if (a == null) emptyList()
+            else (0 until a.length()).mapNotNull { i ->
+                a.optJSONObject(i)?.let(::from)?.takeIf { it.id != 0L }
+            }
+    }
+}
 
 class Song(
     val id: Long,
@@ -127,6 +149,38 @@ class Playlist(
         fun list(a: JSONArray?): List<Playlist> = if (a == null) emptyList() else (0 until a.length()).mapNotNull { a.optJSONObject(it)?.let(::from) }
 
         fun toJson(l: List<Playlist>) = JSONArray().apply { l.forEach { put(it.toJson()) } }
+    }
+}
+
+/** An album from a search result or the user's saved albums. */
+class Album(
+    val id: Long,
+    val name: String,
+    val cover: String?,
+    val artist: String?,
+    val artistId: Long,
+    val count: Int,
+    val publishTime: Long,
+) {
+    companion object {
+        fun from(m: JSONObject): Album {
+            val ar = m.optJSONObject("artist") ?: m.optJSONArray("artists")?.optJSONObject(0)
+            return Album(
+                id = m.optLong("id"),
+                name = m.optString("name"),
+                cover = m.str("picUrl") ?: m.str("blurPicUrl") ?: m.str("coverImgUrl"),
+                artist = ar?.str("name"),
+                artistId = ar?.optLong("id") ?: 0L,
+                count = m.optInt("size", m.optInt("trackCount")),
+                publishTime = m.optLong("publishTime"),
+            )
+        }
+
+        fun list(a: JSONArray?): List<Album> =
+            if (a == null) emptyList()
+            else (0 until a.length()).mapNotNull { i ->
+                a.optJSONObject(i)?.let(::from)?.takeIf { it.id != 0L }
+            }
     }
 }
 
