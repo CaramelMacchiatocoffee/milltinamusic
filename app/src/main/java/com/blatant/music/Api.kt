@@ -248,6 +248,16 @@ object Api {
         return Playlist.list(r.optJSONArray("playlists")) to r.optInt("playlistCount")
     }
 
+    suspend fun searchArtists(words: String, offset: Int): Pair<List<Artist>, Int> {
+        val r = eapi("/api/cloudsearch/pc", obj("s" to words, "type" to 100, "limit" to 30, "offset" to offset, "total" to true)).optJSONObject("result") ?: JSONObject()
+        return Artist.list(r.optJSONArray("artists")) to r.optInt("artistCount")
+    }
+
+    suspend fun searchAlbums(words: String, offset: Int): Pair<List<Album>, Int> {
+        val r = eapi("/api/cloudsearch/pc", obj("s" to words, "type" to 10, "limit" to 30, "offset" to offset, "total" to true)).optJSONObject("result") ?: JSONObject()
+        return Album.list(r.optJSONArray("albums")) to r.optInt("albumCount")
+    }
+
     suspend fun lyrics(id: Long): List<LyricLine> = io("/song/lyric") {
         val m = JSONObject(ncm.get("https://music.163.com/api/song/lyric?id=$id&lv=-1&tv=-1") ?: "{}")
         val lines = parseLrc(m.optJSONObject("lrc")?.optString("lyric") ?: "")

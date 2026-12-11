@@ -121,7 +121,7 @@ class HomePage(act: MainActivity) : Page(act) {
             background = box(C.surface)
             setPadding(10.dp, 0, 10.dp, 0)
             addView(ImageView(context).apply { setImageDrawable(Ico.search.copy(C.muted)) }, linLp(18.dp, 18.dp).apply { marginEnd = 8.dp })
-            addView(context.text(L("Search songs, artists, playlists", "搜索歌曲、歌手、歌单"), 13f, C.muted, lines = 1), linLp(0, WRAP, 1f))
+            addView(context.text(L("Search songs, artists, albums, playlists", "搜索歌曲、歌手、专辑、歌单"), 13f, C.muted, lines = 1), linLp(0, WRAP, 1f))
             tapShade({ act.push(SearchPage(act)) })
         }, linLp(0, 38.dp, 1f))
     }

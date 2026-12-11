@@ -14,17 +14,22 @@ import android.widget.LinearLayout
 import androidx.recyclerview.widget.RecyclerView
 import org.json.JSONArray
 
-/** Songs or playlists, 30 at a time as the list nears its end; past searches when empty. */
+/** Songs, artists, albums or playlists, 30 at a time as the list nears its end; past searches when empty. */
 class SearchPage(act: MainActivity) : Page(act) {
     private val field = EditText(act)
     private val list = Rv(act)
     private val adapter = Items()
     private var history = ArrayList<String>()
     private var words = ""
+    /** 0 songs, 1 artists, 2 albums, 3 playlists. */
     private var tab = 0
     private val songs = ArrayList<Song>()
+    private val artists = ArrayList<Artist>()
+    private val albums = ArrayList<Album>()
     private val lists = ArrayList<Playlist>()
     private var total = 0
+    /** The current tab has no more pages. */
+    private var exhausted = false
     private var loading = false
     private var error: String? = null
     private var run = 0
@@ -38,7 +43,7 @@ class SearchPage(act: MainActivity) : Page(act) {
             for (i in 0 until h.length()) history += h.optString(i)
         } catch (_: Exception) {}
         field.apply {
-            hint = L("Songs, artists, playlists", "歌曲、歌手、歌单")
+            hint = L("Songs, artists, albums, playlists", "歌曲、歌手、专辑、歌单")
             textSize = 14f
             setTextColor(C.fg); setHintTextColor(C.muted)
             background = null
@@ -47,13 +52,12 @@ class SearchPage(act: MainActivity) : Page(act) {
             setPadding(0, 0, 0, 0)
             setOnEditorActionListener { _, id, e -> if (id == EditorInfo.IME_ACTION_SEARCH || e?.keyCode == KeyEvent.KEYCODE_ENTER) { search(text.toString()); true } else false }
         }
-        tabs = SlideTabs(act, listOf(L("Songs", "单曲"), L("Playlists", "歌单"))) { switch(it) }
+        tabs = SlideTabs(act, listOf(L("Songs", "单曲"), L("Artists", "歌手"), L("Albums", "专辑"), L("Playlists", "歌单"))) { switch(it) }
         tabRow.apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(6.dp, 0, 6.dp, 0)
-            addView(tabs, LinearLayout.LayoutParams(WRAP, 40.dp))
-            addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
+            addView(tabs, linLp(0, 40.dp, 1f))
             addView(playAll)
             visibility = View.GONE
         }
@@ -107,7 +111,7 @@ class SearchPage(act: MainActivity) : Page(act) {
         while (history.size > 16) history.removeAt(history.size - 1)
         MusicApp.prefs.edit().putString("history", JSONArray(history).toString()).apply()
         words = w
-        songs.clear(); lists.clear(); total = 0; error = null
+        songs.clear(); artists.clear(); albums.clear(); lists.clear(); total = 0; exhausted = false; error = null
         tabRow.visibility = View.VISIBLE
         run++
         loading = false
@@ -120,30 +124,54 @@ class SearchPage(act: MainActivity) : Page(act) {
         tab = t
         run++
         loading = false
-        songs.clear(); lists.clear(); total = 0
+        songs.clear(); artists.clear(); albums.clear(); lists.clear(); total = 0; exhausted = false; error = null
         render()
         more()
     }
 
     private fun more() {
-        if (loading || words.isEmpty()) return
-        val have = if (tab == 0) songs.size else lists.size
+        if (loading || words.isEmpty() || exhausted) return
+        val have = when (tab) {
+            0 -> songs.size
+            1 -> artists.size
+            2 -> albums.size
+            else -> lists.size
+        }
         if (have > 0 && have >= total) return
         val r = ++run
         loading = true
         render()
         launch {
             try {
-                if (tab == 0) {
-                    val (s, t) = Api.searchSongs(words, have)
-                    if (r != run) return@launch
-                    songs += s
-                    total = if (s.isEmpty()) songs.size else t
-                } else {
-                    val (l, t) = Api.searchPlaylists(words, have)
-                    if (r != run) return@launch
-                    lists += l
-                    total = if (l.isEmpty()) lists.size else t
+                when (tab) {
+                    0 -> {
+                        val (s, t) = Api.searchSongs(words, have)
+                        if (r != run) return@launch
+                        songs += s
+                        total = if (s.isEmpty()) songs.size else t
+                        exhausted = s.isEmpty()
+                    }
+                    1 -> {
+                        val (a, t) = Api.searchArtists(words, have)
+                        if (r != run) return@launch
+                        artists += a
+                        total = if (a.isEmpty()) artists.size else t
+                        exhausted = a.isEmpty()
+                    }
+                    2 -> {
+                        val (a, t) = Api.searchAlbums(words, have)
+                        if (r != run) return@launch
+                        albums += a
+                        total = if (a.isEmpty()) albums.size else t
+                        exhausted = a.isEmpty()
+                    }
+                    else -> {
+                        val (l, t) = Api.searchPlaylists(words, have)
+                        if (r != run) return@launch
+                        lists += l
+                        total = if (l.isEmpty()) lists.size else t
+                        exhausted = l.isEmpty()
+                    }
                 }
                 error = null
             } catch (e: Exception) {
@@ -154,14 +182,23 @@ class SearchPage(act: MainActivity) : Page(act) {
     }
 
     private fun render() {
-        playAll.visibility = if (tab == 0 && songs.isNotEmpty()) View.VISIBLE else View.GONE
+        playAll.visibility = if (words.isNotEmpty() && tab == 0 && songs.isNotEmpty()) View.VISIBLE else View.GONE
         val items = ArrayList<Item>()
         if (words.isEmpty()) {
             items += ViewItem(1, { historyView() })
         } else {
-            if (tab == 0) songs.forEachIndexed { i, s -> items += SongItem(act, s, i, null, false) { act.play(songs, i, L("Search: $words", "搜索：$words"), "search") } }
-            else lists.forEach { items += PlaylistItem(act, it) }
-            val count = if (tab == 0) songs.size else lists.size
+            when (tab) {
+                0 -> songs.forEachIndexed { i, s -> items += SongItem(act, s, i, null, false) { act.play(songs, i, L("Search: $words", "搜索：$words"), "search") } }
+                1 -> artists.forEach { items += ArtistItem(act, it) }
+                2 -> albums.forEach { items += AlbumItem(act, it) }
+                else -> lists.forEach { items += PlaylistItem(act, it) }
+            }
+            val count = when (tab) {
+                0 -> songs.size
+                1 -> artists.size
+                2 -> albums.size
+                else -> lists.size
+            }
             items += ViewItem(2, { LoadState(act) { more() }.apply { layoutParams = ViewGroup.LayoutParams(MATCH, 56.dp) } }, { v ->
                 val s = v as LoadState
                 when {
