@@ -109,6 +109,8 @@ class MainActivity : Activity() {
         player.listeners += onPlayer
         Backdrop.listeners += backdropChanged
         Account.listeners += accountChanged
+        wornState = dressState()
+        Dress.listeners += dressWatch
         accountChanged()
         barsCovered()
     }
@@ -133,6 +135,7 @@ class MainActivity : Activity() {
         player.listeners -= onPlayer
         Backdrop.listeners -= backdropChanged
         Account.listeners -= accountChanged
+        Dress.listeners -= dressWatch
         nowPlaying?.release()
         tabs.forEach { it?.onClose() }
         frames.forEach { it.page.onClose() }
@@ -393,7 +396,35 @@ class MainActivity : Activity() {
         SongList(p.name, p.creator, p.cover, ArrayList(), "playlist:${p.id}", p.id, p.creatorId), from,
     )
 
-    fun openComments(song: Song) = push(CommentsPage(this, song))
+    fun openAlbum(a: Album, from: View? = null) = openList(
+        { Api.album(a.id) }, "album:${a.id}",
+        SongList(a.name, listOfNotNull(a.artist, a.year).joinToString(" · "), a.cover, ArrayList(), "album:${a.id}"), from,
+    )
+
+    fun openArtist(a: ArtistCard, from: View? = null) = openList(
+        { Api.artist(a.id) }, "artist:${a.id}",
+        SongList(a.name, a.alias, a.pic, ArrayList(), "artist:${a.id}"), from,
+    )
+
+    /**
+     * From the full player or Heartbeat / Roaming the comments rise and push that screen up
+     * (and lower it again on the way back); from anywhere else they are a page.
+     */
+    fun openComments(song: Song) {
+        if (overlays.any { it is CommentsPanel }) return
+        val np = nowPlaying?.takeIf { it in overlays && it.view.parent != null }
+        // a sheet still closing over the player (its ⋯ menu) does not count
+        if (np != null) {
+            CommentsPanel(this, song, np.view) { r -> if (r) np.pause() else np.resume() }.show()
+            return
+        }
+        val mode = top() as? ModePage
+        if (mode != null && mode.isBuilt) {
+            CommentsPanel(this, song, mode.view) { r -> mode.onCovered(r) }.show()
+            return
+        }
+        push(CommentsPage(this, song))
+    }
 
     fun openNowPlaying() {
         if (player.current == null) return
@@ -410,6 +441,25 @@ class MainActivity : Activity() {
         if (np in overlays) return
         np.release()
         nowPlaying = null
+    }
+
+    private var wornState = ""
+    private fun dressState() = "${Dress.current}:${Dress.installed(Dress.current)}"
+    private val dressWatch: () -> Unit = {
+        val s = dressState()
+        if (s != wornState) { wornState = s; dressChanged() }
+    }
+
+    /** The worn decoration changed (or its package arrived): the player and the Heartbeat / Roaming pages draw it when built again. */
+    private fun dressChanged() {
+        resetPlayer()
+        for (i in listOf(TabBar.HEARTBEAT, TabBar.ROAMING)) {
+            if (i == tab) continue
+            val p = tabs[i] ?: continue
+            tabsHost.removeView(p.view)
+            p.onClose()
+            tabs[i] = null
+        }
     }
 
     /** From the 我的 page's shortcuts. */

@@ -50,6 +50,7 @@ class SettingsPage(act: MainActivity, private val isTab: Boolean = false, privat
     override fun build(): View {
         Account.listeners += refresh
         Backdrop.listeners += refresh
+        Dress.listeners += dressChanged
         player.listeners += qualityChanged
         render()
         measure()
@@ -77,6 +78,8 @@ class SettingsPage(act: MainActivity, private val isTab: Boolean = false, privat
     private var shownAccount = -1
     private var shownMe: User? = null
     private var lastQuality = ""
+    private var shownDress = -1L
+    private val dressChanged: () -> Unit = { if (Dress.current != shownDress) { shownDress = Dress.current; render() } }
     private val qualityChanged: () -> Unit = {
         val q = player.quality + player.gotLevel
         if (q != lastQuality) { lastQuality = q; render() }
@@ -85,6 +88,7 @@ class SettingsPage(act: MainActivity, private val isTab: Boolean = false, privat
     override fun onClose() {
         Account.listeners -= refresh
         Backdrop.listeners -= refresh
+        Dress.listeners -= dressChanged
         player.listeners -= qualityChanged
         super.onClose()
     }
@@ -131,7 +135,7 @@ class SettingsPage(act: MainActivity, private val isTab: Boolean = false, privat
     private fun themeName() = when (Theme.mode) { "light" -> L("Light", "浅色"); "dark" -> L("Dark", "深色"); else -> L("System", "跟随系统") }
     private fun dirName() = when (Direction.mode) { "ltr" -> L("Left to right", "从左到右"); "rtl" -> L("Right to left", "从右到左"); else -> L("System", "跟随系统") }
     private fun langName() = when (Lang.mode) { "en" -> "English"; "zh" -> "中文"; else -> L("System", "跟随系统") }
-    private fun skinName(k: String) = if (k == "starry") L("Starry Night", "梵高星空") else L("Plain", "简洁")
+    private fun dressName(): String? = Dress.currentItem?.name ?: if (Dress.current == Dress.STARRY) L("Van Gogh, The Starry Night", "梵高《星夜》") else null
 
     /** One group row: icon, name, what is set now, chevron. Rows of a block touch on one grey card. */
     private class Entry(val icon: Ico, val group: Group, val detail: String?)
@@ -161,7 +165,7 @@ class SettingsPage(act: MainActivity, private val isTab: Boolean = false, privat
             null -> {
                 block(
                     Entry(Ico.palette, Group.LOOK, "${themeName()} · ${cornerLabel(Look.corner)}"),
-                    Entry(Ico.album, Group.PLAYER, listOfNotNull(skinName(PlayerLook.skin).takeIf { PlayerLook.starryInstalled }, NowPlaying.qualityName(player.quality)).joinToString(" · ")),
+                    Entry(Ico.album, Group.PLAYER, listOfNotNull(dressName(), NowPlaying.qualityName(player.quality)).joinToString(" · ")),
                     Entry(Ico.globe, Group.GENERAL, "${langName()} · ${dirName()}"),
                 )
                 block(
@@ -213,28 +217,9 @@ class SettingsPage(act: MainActivity, private val isTab: Boolean = false, privat
     }
 
     private fun playerLook() {
-        // a build without the decoration's pictures has only the plain look: nothing to pick
-        if (!PlayerLook.starryInstalled) return
-        section(L("Player look", "播放器样式"))
-        body.addView(act.row {
-            setPadding(16.dp, 0, 16.dp, 0)
-            val looks = listOf("starry" to skinName("starry"), "plain" to skinName("plain"))
-            for ((key, label) in looks) addView(act.col {
-                gravity = Gravity.CENTER_HORIZONTAL
-                val on = PlayerLook.skin == key
-                addView(LookPreview(context, key).apply { background = box(0, if (on) C.fg else C.line, if (on) 2.dp else 1); setPadding(2.dp, 2.dp, 2.dp, 2.dp); lookClip() }, linLp(92.dp, 164.dp))
-                addView(context.text(label, 12f, if (on) C.fg else C.muted).apply { if (on) weight(600) }, linLp(WRAP, WRAP).apply { topMargin = 6.dp })
-                pressable(0.96f) {
-                    if (PlayerLook.skin != key) {
-                        PlayerLook.set(key)
-                        act.closeNowPlaying()
-                        act.resetPlayer()
-                        render()
-                    }
-                }
-            }, linLp(WRAP, WRAP).apply { marginEnd = 14.dp })
-        }, linLp())
-        note(L("The decoration you wear in the official app, with its own disc, sky and village.", "你在官方 app 里戴的播放器装扮，有它自己的唱片、星空和村庄。"), 8)
+        section(L("Decoration", "装扮"))
+        row(Ico.shirt, L("Player decoration", "播放器装扮"), dressName() ?: L("None", "无")) { act.push(DressPage(act)) }
+        note(L("NetEase's player decorations: the free ones, and the VIP ones your account has.", "网易云的播放器装扮：免费的，以及你的账号有权使用的会员装扮。"), 4)
     }
 
     private fun picture() {
@@ -304,53 +289,6 @@ object BuildConfigLite {
     val version: String get() = try {
         MusicApp.ctx.packageManager.getPackageInfo(MusicApp.ctx.packageName, 0).versionName ?: ""
     } catch (_: Exception) { "" }
-}
-
-/** A thumbnail of a player look, drawn from the skin's own pictures. */
-class LookPreview(ctx: Context, private val key: String) : View(ctx) {
-    private var sky: Bitmap? = null
-    private var disc: Bitmap? = null
-    private var ring: Bitmap? = null
-    private var land: Bitmap? = null
-    private val p = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
-
-    init {
-        if (key == "starry") MusicApp.scope.launch {
-            val bs = withContext(Dispatchers.IO) {
-                fun load(n: String, s: Int) = try { ctx.assets.open("skin/starry/$n").use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = s }) } } catch (_: Exception) { null }
-                listOf(load("bg1.png", 4), load("disc.png", 4), load("disc1.png", 4), load("mask.png", 4))
-            }
-            sky = bs[0]; disc = bs[1]; ring = bs[2]; land = bs[3]
-            invalidate()
-        }
-    }
-
-    override fun onDraw(c: Canvas) {
-        val l = paddingLeft.toFloat(); val t = paddingTop.toFloat()
-        val w = width - paddingLeft - paddingRight.toFloat()
-        val h = height - paddingTop - paddingBottom.toFloat()
-        c.save()
-        c.clipRect(l, t, l + w, t + h)
-        if (key == "starry") {
-            c.drawColor(0xFF12161E.toInt())
-            sky?.let { c.drawBitmap(it, null, RectF(l, t, l + w, t + w * it.height / it.width), p) }
-            val r = w * 0.39f; val cx = l + w / 2; val cy = t + h * 0.35f
-            disc?.let { c.drawBitmap(it, null, RectF(cx - r, cy - r, cx + r, cy + r), p) }
-            ring?.let { c.drawBitmap(it, null, RectF(cx - r, cy - r, cx + r, cy + r), p) }
-            p.color = 0xFF2A3A55.toInt()
-            c.drawCircle(cx, cy, r * 0.62f, p)
-            land?.let { val top = cy + r * 0.55f - w * 0.12f; c.drawBitmap(it, null, RectF(l, top, l + w, top + w * it.height / it.width), p) }
-        } else {
-            c.drawColor(0xFF1C1C1C.toInt())
-            p.color = 0xFF3A3A3A.toInt()
-            val s = w * 0.62f
-            c.drawRect(l + (w - s) / 2, t + h * 0.22f, l + (w + s) / 2, t + h * 0.22f + s, p)
-            p.color = 0xFF555555.toInt()
-            c.drawRect(l + w * 0.15f, t + h * 0.72f, l + w * 0.7f, t + h * 0.72f + 5.dp, p)
-            c.drawRect(l + w * 0.15f, t + h * 0.82f, l + w * 0.85f, t + h * 0.82f + 3.dp, p)
-        }
-        c.restore()
-    }
 }
 
 /** Equal cells with a block that slides to the picked one (mccheat.info .ml-tabs), square. */

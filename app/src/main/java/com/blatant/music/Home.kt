@@ -193,6 +193,18 @@ class HomePage(act: MainActivity) : Page(act) {
                 items += act.playlistBlock(saved)
             }
         }
+        if (Account.loggedIn) {
+            val albums = Account.albums
+            val artists = Account.artists
+            if (albums.isNotEmpty()) {
+                items += ViewItem(12, { act.section(L("Saved albums", "收藏的专辑"), act.text("${albums.size}", 12f, C.muted).apply { setPadding(0, 0, 6.dp, 0) }) })
+                items += act.albumBlock(albums)
+            }
+            if (artists.isNotEmpty()) {
+                items += ViewItem(13, { act.section(L("Followed artists", "关注的歌手"), act.text("${artists.size}", 12f, C.muted).apply { setPadding(0, 0, 6.dp, 0) }) })
+                items += act.artistBlock(artists)
+            }
+        }
         adapter.set(items.map { if (it is ViewItem) Fresh(it) else it })
     }
 

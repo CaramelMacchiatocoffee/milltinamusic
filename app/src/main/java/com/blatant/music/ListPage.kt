@@ -189,7 +189,23 @@ open class ListPage(
         if (l?.playlistId != null && !mine && Account.loggedIn) actions.addView(act.icon(if (saved) Ico.saved else Ico.save, 22, C.fg, 11).apply {
             pressable(0.85f) { toggleSave(this) }
         })
+        // an album is saved like a playlist; an artist is followed (a filled person once followed)
+        if (l != null && Account.loggedIn && sourceKind(l) == "album") actions.addView(act.icon(if (saved) Ico.saved else Ico.save, 22, C.fg, 11).apply {
+            pressable(0.85f) { toggleSave(this) }
+        })
+        if (l != null && Account.loggedIn && sourceKind(l) == "artist") actions.addView(act.row {
+            background = if (saved) box(0, C.line) else box(C.fg)
+            setPadding(10.dp, 0, 10.dp, 0)
+            val fg = if (saved) C.muted else C.bg
+            if (!saved) addView(ImageView(context).apply { setImageDrawable(Ico.add.copy(fg)) }, linLp(16.dp, 16.dp).apply { marginEnd = 3.dp })
+            addView(context.text(if (saved) L("Following", "已关注") else L("Follow", "关注"), 12f, fg))
+            pressable(0.92f) { toggleSave(this) }
+        }, linLp(WRAP, 28.dp).apply { marginEnd = 10.dp })
     }
+
+    private fun sourceKind(l: SongList): String = l.sourceId.substringBefore(':')
+
+    private fun sourceNum(l: SongList): Long? = l.sourceId.substringAfter(':', "").toLongOrNull()
 
     private fun showKeyboard() {
         filterBox.post { (act.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).showSoftInput(filterBox, 0) }
@@ -285,15 +301,26 @@ open class ListPage(
     }
 
     private fun toggleSave(btn: View) {
-        val id = list?.playlistId ?: return
+        val l = list ?: return
+        val kind = if (l.playlistId != null) "playlist" else sourceKind(l)
+        val id = l.playlistId ?: sourceNum(l) ?: return
+        if (kind !in setOf("playlist", "album", "artist")) return
         val on = !saved
         saved = on
         renderActions()
         launch {
             try {
-                Api.subscribe(id, on)
-                Account.refreshPlaylists()
-                toast(if (on) L("Saved to your library", "已收藏") else L("Removed from your library", "已取消收藏"))
+                when (kind) {
+                    "album" -> { Api.saveAlbum(id, on); Account.refreshAlbums() }
+                    "artist" -> { Api.followArtist(id, on); Account.refreshArtists() }
+                    else -> { Api.subscribe(id, on); Account.refreshPlaylists() }
+                }
+                toast(when {
+                    kind == "artist" && on -> L("Following", "已关注")
+                    kind == "artist" -> L("Unfollowed", "已取消关注")
+                    on -> L("Saved to your library", "已收藏")
+                    else -> L("Removed from your library", "已取消收藏")
+                })
             } catch (e: Exception) {
                 saved = !on
                 renderActions()

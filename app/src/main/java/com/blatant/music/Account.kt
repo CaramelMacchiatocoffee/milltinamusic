@@ -55,6 +55,10 @@ object Account {
         private set
     var liked: MutableSet<Long> = HashSet()
         private set
+    var albums: List<Album> = emptyList()
+        private set
+    var artists: List<ArtistCard> = emptyList()
+        private set
 
     /** Bumped on sign-in and sign-out, so pages that depend on the account start over. */
     var version = 0
@@ -86,6 +90,8 @@ object Account {
                     playlists = Playlist.list(lib.optJSONArray("playlists"))
                     val ids = lib.optJSONArray("liked") ?: JSONArray()
                     liked = (0 until ids.length()).mapTo(HashSet()) { ids.optLong(it) }
+                    albums = Album.list(lib.optJSONArray("albums"))
+                    artists = ArtistCard.list(lib.optJSONArray("artists"))
                     changed()
                 }
             }
@@ -102,15 +108,27 @@ object Account {
                 changed()
                 val lists = async { Api.userPlaylists(u.id) }
                 val ids = async { Api.likedIds(u.id) }
+                // saved albums and followed artists: a failure here keeps the old ones, not the playlists from showing
+                val al = async { runCatching { Api.savedAlbums() }.onFailure { log("app", "albums: $it") }.getOrNull() }
+                val ar = async { runCatching { Api.followedArtists() }.onFailure { log("app", "artists: $it") }.getOrNull() }
                 playlists = lists.await()
                 liked = ids.await().toMutableSet()
                 changed()
-                val keep = JSONObject().put("playlists", Playlist.toJson(playlists)).put("liked", JSONArray(liked.toList()))
-                DiskCache.write("library:${u.id}") { keep.toString() }
+                al.await()?.let { albums = it }
+                ar.await()?.let { artists = it }
+                changed()
+                saveLibrary()
             } catch (e: Exception) {
                 log("app", "refresh: $e")
             }
         }
+    }
+
+    private fun saveLibrary() {
+        val uid = me?.id ?: return
+        val keep = JSONObject().put("playlists", Playlist.toJson(playlists)).put("liked", JSONArray(liked.toList()))
+            .put("albums", Album.toJson(albums)).put("artists", ArtistCard.toJson(artists))
+        DiskCache.write("library:$uid") { keep.toString() }
     }
 
     /** The account's playlists again, after one was made, edited or deleted. */
@@ -119,6 +137,26 @@ object Account {
         try {
             playlists = Api.userPlaylists(id)
             changed()
+        } catch (_: Exception) {}
+    }
+
+    /** Saved albums again, after one was saved or removed. */
+    suspend fun refreshAlbums() {
+        if (me == null) return
+        try {
+            albums = Api.savedAlbums()
+            changed()
+            saveLibrary()
+        } catch (_: Exception) {}
+    }
+
+    /** Followed artists again, after one was followed or unfollowed. */
+    suspend fun refreshArtists() {
+        if (me == null) return
+        try {
+            artists = Api.followedArtists()
+            changed()
+            saveLibrary()
         } catch (_: Exception) {}
     }
 
@@ -135,6 +173,8 @@ object Account {
         me = null
         playlists = emptyList()
         liked = HashSet()
+        albums = emptyList()
+        artists = emptyList()
         version++
         changed()
     }

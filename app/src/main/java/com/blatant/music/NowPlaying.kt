@@ -30,20 +30,12 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 /**
- * Settings > Player look: "starry" (the 梵高星空 decoration) or "plain" (the blurred cover).
- * The decoration's pictures are NetEase's and are not in the public repository: without them
- * (app/src/main/assets/skin/starry) the look is always plain and Settings doesn't offer it.
+ * The full player: rises from the bottom, pulls down to close. Always dark. Behind it the decoration
+ * worn (装扮, [Dress]) or, with none, the blurred cover.
  */
-object PlayerLook {
-    val starryInstalled: Boolean by lazy { StarrySkin.available(MusicApp.ctx) }
-    val skin: String get() = if (starryInstalled) MusicApp.prefs.getString("skin", null) ?: "starry" else "plain"
-    fun set(s: String) = MusicApp.prefs.edit().putString("skin", s).apply()
-}
-
-/** The full player: rises from the bottom, pulls down to close. Always dark. */
 class NowPlaying(act: MainActivity) : Overlay(act) {
     private val scope = CoroutineScope(SupervisorJob() + kotlinx.coroutines.Dispatchers.Main.immediate)
-    private var skin: StarrySkin? = null
+    private var skin: PlayerSkin? = null
     private val backdrop = ImageView(act).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
     private val scrim = View(act).apply { setBackgroundColor(0x99000000.toInt()) }
     private val cover = CoverView(act, 300)
@@ -115,10 +107,11 @@ class NowPlaying(act: MainActivity) : Overlay(act) {
     init {
         view.isClickable = true
         view.setBackgroundColor(0)
-        if (PlayerLook.skin == "starry" && StarrySkin.available(act)) {
+        val sk = Dress.skin(act)
+        if (sk != null) {
             // above the Heartbeat / Roaming pages' own skin surface while sliding up over them
-            skin = StarrySkin(act).apply { setZOrderMediaOverlay(true) }
-            view.addView(skin, FrameLayout.LayoutParams(MATCH, MATCH))
+            skin = sk.apply { setZOrderMediaOverlay(true) }
+            view.addView(sk, FrameLayout.LayoutParams(MATCH, MATCH))
         } else {
             view.setBackgroundColor(C.black)
             view.addView(backdrop, FrameLayout.LayoutParams(MATCH, MATCH))
@@ -155,9 +148,8 @@ class NowPlaying(act: MainActivity) : Overlay(act) {
             override fun onSingleTapUp(e: MotionEvent): Boolean {
                 val s = skin
                 if (s != null && !showingLyrics) {
-                    val r = IntArray(2); middle.getLocationOnScreen(r)
                     val vr = IntArray(2); view.getLocationOnScreen(vr)
-                    if (s.frameRect().contains(e.rawX - vr[0], e.rawY - vr[1])) { s.swing(); return true }
+                    if (s.tap(e.rawX - vr[0], e.rawY - vr[1])) return true
                 }
                 if (!showingLyrics) showLyrics(true)
                 return true
@@ -320,7 +312,6 @@ class NowPlaying(act: MainActivity) : Overlay(act) {
                 coverJob = scope.launch {
                     val b = s.cover?.let { Img.soft(sized(it, 600)!!, 600) }
                     sk.cover(b, dir)
-                    sk.swing()
                 }
             }
         }

@@ -49,6 +49,19 @@ object Api {
 
     private fun obj(vararg kv: Pair<String, Any?>) = JSONObject().apply { for ((k, v) in kv) put(k, v ?: JSONObject.NULL) }
 
+    // ---- decorations ----
+
+    /** NetEase's player decorations by group, as the official app's 装扮 page asks for them; only those with a package. */
+    suspend fun dressGroups(): List<DressGroup> {
+        val a = app("/api/playermode/group/list").optJSONArray("data") ?: JSONArray()
+        return (0 until a.length()).mapNotNull { a.optJSONObject(it) }.map { g ->
+            val name = g.str("groupName") ?: ""
+            val items = g.optJSONArray("list") ?: JSONArray()
+            DressGroup(g.str("groupKey") ?: name, name,
+                (0 until items.length()).mapNotNull { items.optJSONObject(it) }.map { DressItem.fromApi(it, name) }.filter { it.zip != null })
+        }.filter { it.items.isNotEmpty() }
+    }
+
     // ---- account ----
 
     suspend fun account(): User? {
@@ -211,19 +224,23 @@ object Api {
         return Song.list(a.optJSONArray("songs"), a.optJSONArray("privileges"))
     }
 
-    suspend fun album(id: Long): SongList {
+    /** An album's songs; signed in, also whether it is saved (album/detail/dynamic isSub). */
+    suspend fun album(id: Long): SongList = coroutineScope {
+        val sub = async { if (Account.loggedIn) runCatching { weapi("/album/detail/dynamic", obj("id" to id)).optBoolean("isSub") }.getOrNull() else null }
         val a = weapi("/v1/album/$id")
         val al = a.optJSONObject("album") ?: JSONObject()
         val year = al.optLong("publishTime").takeIf { it > 0 }?.let { java.util.Calendar.getInstance().apply { timeInMillis = it }.get(java.util.Calendar.YEAR).toString() }
-        return SongList(
+        SongList(
             title = al.optString("name"),
             subtitle = listOfNotNull(al.optJSONObject("artist")?.str("name"), year).joinToString(" · "),
             cover = al.str("picUrl"),
             songs = Song.list(a.optJSONArray("songs")).toMutableList(),
             sourceId = "album:$id",
+            subscribed = sub.await() ?: Account.albums.any { it.id == id },
         )
     }
 
+    /** An artist's top songs; signed in, artist.followed says whether they are followed. */
     suspend fun artist(id: Long): SongList {
         val a = weapi("/v1/artist/$id")
         val ar = a.optJSONObject("artist") ?: JSONObject()
@@ -235,7 +252,31 @@ object Api {
             songs = Song.list(a.optJSONArray("hotSongs")).toMutableList(),
             sourceId = "artist:$id",
             description = ar.str("briefDesc"),
+            subscribed = if (ar.has("followed")) ar.optBoolean("followed") else Account.artists.any { it.id == id },
         )
+    }
+
+    suspend fun saveAlbum(id: Long, on: Boolean) { weapi("/album/${if (on) "sub" else "unsub"}", obj("id" to id)) }
+
+    suspend fun followArtist(id: Long, on: Boolean) { weapi("/artist/${if (on) "sub" else "unsub"}", obj("artistId" to id, "artistIds" to "[$id]")) }
+
+    /** Every saved album (NetEase pages them; 100 a page, newest first). */
+    suspend fun savedAlbums(): List<Album> = pagedSublist("/album/sublist", Album::list)
+
+    /** Every followed artist, the same way. */
+    suspend fun followedArtists(): List<ArtistCard> = pagedSublist("/artist/sublist", ArtistCard::list)
+
+    private suspend fun <T> pagedSublist(path: String, read: (JSONArray?) -> List<T>): List<T> {
+        val all = ArrayList<T>()
+        var offset = 0
+        while (offset < 2000) {
+            val r = weapi(path, obj("limit" to 100, "offset" to offset, "total" to true))
+            val page = read(r.optJSONArray("data"))
+            all += page
+            offset += 100
+            if (page.isEmpty() || !r.optBoolean("hasMore")) break
+        }
+        return all
     }
 
     suspend fun searchSongs(words: String, offset: Int): Pair<List<Song>, Int> {
@@ -246,6 +287,16 @@ object Api {
     suspend fun searchPlaylists(words: String, offset: Int): Pair<List<Playlist>, Int> {
         val r = eapi("/api/cloudsearch/pc", obj("s" to words, "type" to 1000, "limit" to 30, "offset" to offset, "total" to true)).optJSONObject("result") ?: JSONObject()
         return Playlist.list(r.optJSONArray("playlists")) to r.optInt("playlistCount")
+    }
+
+    suspend fun searchAlbums(words: String, offset: Int): Pair<List<Album>, Int> {
+        val r = eapi("/api/cloudsearch/pc", obj("s" to words, "type" to 10, "limit" to 30, "offset" to offset, "total" to true)).optJSONObject("result") ?: JSONObject()
+        return Album.list(r.optJSONArray("albums")) to r.optInt("albumCount")
+    }
+
+    suspend fun searchArtists(words: String, offset: Int): Pair<List<ArtistCard>, Int> {
+        val r = eapi("/api/cloudsearch/pc", obj("s" to words, "type" to 100, "limit" to 30, "offset" to offset, "total" to true)).optJSONObject("result") ?: JSONObject()
+        return ArtistCard.list(r.optJSONArray("artists")) to r.optInt("artistCount")
     }
 
     suspend fun lyrics(id: Long): List<LyricLine> = io("/song/lyric") {

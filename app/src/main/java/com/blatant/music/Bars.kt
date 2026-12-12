@@ -301,7 +301,10 @@ private object AvatarOutline : android.view.ViewOutlineProvider() {
     }
 }
 
-/** The current song along the bottom, above the tabs: tap or swipe up for the full player. */
+/**
+ * The current song along the bottom, above the tabs: tap or swipe up for the full player,
+ * drag sideways anywhere on it to move through the song (the fill follows the finger).
+ */
 @SuppressLint("ViewConstructor")
 class MiniBar(private val act: MainActivity) : FrameLayout(act) {
     companion object { val H get() = 56.dp }
@@ -311,9 +314,20 @@ class MiniBar(private val act: MainActivity) : FrameLayout(act) {
     private val sub = act.text("", 12f, C.muted, lines = 1)
     private val play = act.icon(Ico.play, 28, C.fg, 10)
     private val queue = act.icon(Ico.queue, 24, C.fg, 12)
-    private val bar = Paint()
+    private val bar = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val slop = android.view.ViewConfiguration.get(act).scaledTouchSlop
+    private var downX = 0f
     private var downY = 0f
     private var shownId = -1L
+
+    // sideways drag: where the fill was when it began, the finger's x then, where it is now
+    private var scrubbing = false
+    private var scrubFrom = 0f
+    private var scrubX = 0f
+    private var scrubAt = 0f
+    // after a release the fill stays at the chosen spot until the player gets there
+    private var heldAt = 0f
+    private var heldUntil = 0L
 
     init {
         // plain white like the tabs under it
@@ -339,13 +353,79 @@ class MiniBar(private val act: MainActivity) : FrameLayout(act) {
         update()
     }
 
+    private fun canScrub() = player.current != null && player.duration() > 0
+
+    private fun sideways(e: MotionEvent): Boolean {
+        val dx = abs(e.x - downX)
+        return dx > slop && dx > abs(e.rawY - downY)
+    }
+
+    /** A sideways drag that starts on the cover, the text or a button becomes a scrub too. */
+    override fun onInterceptTouchEvent(e: MotionEvent): Boolean {
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> { downX = e.x; downY = e.rawY }
+            MotionEvent.ACTION_MOVE -> if (!scrubbing && canScrub() && sideways(e)) { startScrub(e); return true }
+        }
+        return scrubbing
+    }
+
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
         when (e.actionMasked) {
-            MotionEvent.ACTION_DOWN -> downY = e.rawY
-            MotionEvent.ACTION_UP -> if (downY - e.rawY > 40.dp) { act.openNowPlaying(); return true }
+            MotionEvent.ACTION_DOWN -> { downX = e.x; downY = e.rawY }
+            MotionEvent.ACTION_MOVE -> {
+                if (!scrubbing && canScrub() && sideways(e)) {
+                    // the press that began as a tap is called off: no click on release
+                    val c = MotionEvent.obtain(e).apply { action = MotionEvent.ACTION_CANCEL }
+                    super.onTouchEvent(c); c.recycle()
+                    startScrub(e)
+                }
+                if (scrubbing) { moveScrub(e); return true }
+            }
+            MotionEvent.ACTION_UP -> {
+                if (scrubbing) { endScrub(true); return true }
+                if (downY - e.rawY > 40.dp) { act.openNowPlaying(); return true }
+            }
+            MotionEvent.ACTION_CANCEL -> if (scrubbing) { endScrub(false); return true }
         }
         return super.onTouchEvent(e)
+    }
+
+    private fun startScrub(e: MotionEvent) {
+        scrubbing = true
+        parent?.requestDisallowInterceptTouchEvent(true)
+        scrubFrom = if (fillX >= 0f) fillX else fraction()
+        scrubAt = scrubFrom
+        scrubX = e.x
+        performHapticFeedback(android.view.HapticFeedbackConstants.GESTURE_START)
+        showScrubTime()
+        kick()
+    }
+
+    private fun moveScrub(e: MotionEvent) {
+        val dx = (e.x - scrubX) / width.coerceAtLeast(1)
+        scrubAt = (scrubFrom + if (layoutDirection == LAYOUT_DIRECTION_RTL) -dx else dx).coerceIn(0f, 1f)
+        showScrubTime()
+        kick()
+    }
+
+    private fun endScrub(commit: Boolean) {
+        scrubbing = false
+        val d = player.duration()
+        if (commit && d > 0) {
+            heldAt = scrubAt
+            heldUntil = android.os.SystemClock.uptimeMillis() + 1500
+            player.seek((scrubAt * d).toLong())
+            performHapticFeedback(android.view.HapticFeedbackConstants.GESTURE_END)
+        }
+        update()
+    }
+
+    /** Under the name while dragging: where the song will start, and its length. */
+    private fun showScrubTime() {
+        val d = player.duration()
+        sub.text = "${Fmt.clock((scrubAt * d).toLong())} / ${Fmt.clock(d)}"
+        sub.setTextColor(C.fg)
     }
 
     private val ink get() = C.fg
@@ -358,49 +438,98 @@ class MiniBar(private val act: MainActivity) : FrameLayout(act) {
             cover.set(s.cover)
             name.text = s.name
         }
-        val err = player.error
-        sub.text = err ?: s.artistText
-        sub.setTextColor(if (err != null) C.accent else C.muted)
+        if (!scrubbing) {
+            val err = player.error
+            sub.text = err ?: s.artistText
+            sub.setTextColor(if (err != null) C.accent else C.muted)
+        }
         name.setTextColor(ink)
         play.ico(if (player.playing) Ico.pause else Ico.play, ink)
         queue.ico(Ico.queue, ink)
+        kick()
+    }
+
+    // MARK: the fill
+
+    /** Where the fill is drawn (-1 = not drawn yet) and how fast it is moving, in bar widths. */
+    private var fillX = -1f
+    private var fillV = 0f
+    private var lastFrame = 0L
+    private var settled = true
+    private var looping = false
+
+    private val frame = object : Runnable {
+        override fun run() {
+            looping = false
+            if (!shouldRun()) return
+            invalidate()
+            looping = true
+            postOnAnimation(this)
+        }
+    }
+
+    private fun shouldRun() = isAttachedToWindow && windowVisibility == VISIBLE && isShown &&
+        (player.playing || scrubbing || !settled)
+
+    private fun kick() {
+        if (!looping && shouldRun()) { looping = true; postOnAnimation(frame) }
         invalidate()
     }
 
-    private var fillDrawn = -1f
-    private var fillFrom = 0f
-    private var fillJump = 1f
-    private var fillAnim: ValueAnimator? = null
+    override fun onAttachedToWindow() { super.onAttachedToWindow(); kick() }
+    override fun onVisibilityAggregated(isVisible: Boolean) { super.onVisibilityAggregated(isVisible); kick() }
+    override fun onWindowVisibilityChanged(visibility: Int) { super.onWindowVisibilityChanged(visibility); kick() }
+
+    override fun onDetachedFromWindow() {
+        removeCallbacks(frame)
+        looping = false
+        super.onDetachedFromWindow()
+    }
+
+    private fun fraction(): Float {
+        val d = player.duration()
+        return if (d > 0) (player.position().toFloat() / d).coerceIn(0f, 1f) else 0f
+    }
 
     /**
      * Progress as the playing row of a list shows it: a fill (fg 9 %) from the start side over
-     * the whole bar, under the cover and text, clipped to the bar's corners. A seek or a new song
-     * (more than 1.5 s off what is drawn) eases there in 420 ms.
+     * the whole bar, under the cover and text, clipped to the bar's corners. Drawn every frame
+     * while the song plays; the fill follows the song on a critically damped spring, so a seek,
+     * a new song or a drag glides there and settles without a bounce.
      */
     override fun dispatchDraw(canvas: Canvas) {
-        val d = player.duration()
-        val t = if (d > 0) (player.position().toFloat() / d).coerceIn(0f, 1f) else 0f
-        if (fillDrawn < 0f) fillDrawn = t
-        if (d > 0 && fillJump >= 1f && abs(t - fillDrawn) > 1500f / d) {
-            fillFrom = fillDrawn
-            fillJump = 0f
-            fillAnim?.cancel()
-            fillAnim = ValueAnimator.ofFloat(0f, 1f).apply {
-                duration = 420
-                addUpdateListener { fillJump = it.animatedValue as Float; invalidate() }
-                start()
-            }
+        val now = android.os.SystemClock.uptimeMillis()
+        val actual = fraction()
+        val target = when {
+            scrubbing -> scrubAt
+            now < heldUntil && abs(actual - heldAt) > 0.004f -> heldAt
+            else -> { heldUntil = 0L; actual }
         }
-        val k = 1 - fillJump
-        val f = if (fillJump >= 1f) t else fillFrom + (t - fillFrom) * (1 - k * k * k)
-        fillDrawn = f
+        val gap = now - lastFrame
+        lastFrame = now
+        if (fillX < 0f) { fillX = target; fillV = 0f }
+        else {
+            // after a pause in drawing the spring takes one ordinary frame, not the whole gap
+            val dt = if (gap > 200) 0.016f else (gap / 1000f).coerceIn(0f, 0.034f)
+            val w = if (scrubbing) 34f else 15f
+            val e = fillX - target
+            val c = fillV + w * e
+            val ex = kotlin.math.exp(-w * dt)
+            fillX = target + (e + c * dt) * ex
+            fillV = (fillV - w * c * dt) * ex
+        }
+        settled = abs(fillX - target) < 0.0005f && abs(fillV) < 0.002f
+        if (settled && !scrubbing) { fillX = target; fillV = 0f }
+        val f = fillX.coerceIn(0f, 1f)
         if (f > 0f) {
-            bar.color = C.alpha(C.fg, 0.09f)
+            bar.color = C.alpha(C.fg, if (scrubbing) 0.14f else 0.09f)
             val w = width * f
             if (layoutDirection == LAYOUT_DIRECTION_RTL) canvas.drawRect(width - w, 0f, width.toFloat(), height.toFloat(), bar)
             else canvas.drawRect(0f, 0f, w, height.toFloat(), bar)
         }
         super.dispatchDraw(canvas)
+        // a draw from elsewhere (paused, new song) that left the spring moving starts the frames
+        if (!looping && shouldRun()) { looping = true; postOnAnimation(frame) }
     }
 }
 

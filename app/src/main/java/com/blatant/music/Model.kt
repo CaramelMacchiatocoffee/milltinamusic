@@ -130,6 +130,59 @@ class Playlist(
     }
 }
 
+/** An album as a row: album search results and the saved albums. */
+class Album(val id: Long, val name: String, val cover: String?, val artist: String?, val count: Int, val year: String?) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("id", id).put("name", name).put("picUrl", cover ?: JSONObject.NULL).put("artistText", artist ?: JSONObject.NULL)
+        .put("size", count).put("year", year ?: JSONObject.NULL)
+
+    companion object {
+        /** A search hit, a /album/sublist entry or one saved by [toJson]. */
+        fun from(m: JSONObject): Album {
+            val names = m.optJSONArray("artists")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it)?.str("name") } }.orEmpty()
+            val time = m.optLong("publishTime")
+            return Album(
+                id = m.optLong("id"),
+                name = m.optString("name"),
+                cover = m.str("picUrl") ?: m.str("blurPicUrl"),
+                artist = m.str("artistText") ?: names.takeIf { it.isNotEmpty() }?.joinToString(" / ") ?: m.optJSONObject("artist")?.str("name"),
+                count = m.optInt("size"),
+                year = m.str("year") ?: time.takeIf { it > 0 }?.let { java.util.Calendar.getInstance().apply { timeInMillis = it }.get(java.util.Calendar.YEAR).toString() },
+            )
+        }
+
+        fun list(a: JSONArray?): List<Album> = if (a == null) emptyList() else (0 until a.length()).mapNotNull { a.optJSONObject(it)?.let(::from) }
+
+        fun toJson(l: List<Album>) = JSONArray().apply { l.forEach { put(it.toJson()) } }
+    }
+}
+
+/** An artist as a row: artist search results and the followed artists. */
+class ArtistCard(val id: Long, val name: String, val pic: String?, val alias: String?, val albums: Int, val songs: Int) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("id", id).put("name", name).put("picUrl", pic ?: JSONObject.NULL).put("aliasText", alias ?: JSONObject.NULL)
+        .put("albumSize", albums).put("musicSize", songs)
+
+    companion object {
+        fun from(m: JSONObject): ArtistCard {
+            val alias = m.str("aliasText") ?: m.optJSONArray("alias")?.let { a -> (0 until a.length()).mapNotNull { a.optString(it).takeIf { s -> s.isNotEmpty() } } }
+                ?.takeIf { it.isNotEmpty() }?.joinToString(" / ") ?: m.str("trans")
+            return ArtistCard(
+                id = m.optLong("id"),
+                name = m.optString("name"),
+                pic = m.str("picUrl") ?: m.str("img1v1Url"),
+                alias = alias,
+                albums = m.optInt("albumSize"),
+                songs = m.optInt("musicSize"),
+            )
+        }
+
+        fun list(a: JSONArray?): List<ArtistCard> = if (a == null) emptyList() else (0 until a.length()).mapNotNull { a.optJSONObject(it)?.let(::from) }
+
+        fun toJson(l: List<ArtistCard>) = JSONArray().apply { l.forEach { put(it.toJson()) } }
+    }
+}
+
 class User(val id: Long, val name: String, val avatar: String?)
 
 /** A page of songs: a playlist, an album, an artist's top songs, the daily list. */

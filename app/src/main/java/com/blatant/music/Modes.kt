@@ -22,8 +22,8 @@ class ModePage(act: MainActivity, private val kind: Int) : Page(act) {
     private val backdrop = ImageView(act).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
     private val cover = CoverView(act, 280)
 
-    /** The player decoration (梵高星空) behind the page, the playing song's cover on its disc. */
-    private val skin: StarrySkin? = if (PlayerLook.skin == "starry" && StarrySkin.available(act)) StarrySkin(act) else null
+    /** The decoration worn ([Dress]) behind the page, the playing song's cover on its disc. */
+    private val skin: PlayerSkin? = Dress.skin(act)
     private var shown = false
     private var covered = false
     private var coverJob: kotlinx.coroutines.Job? = null
@@ -70,8 +70,7 @@ class ModePage(act: MainActivity, private val kind: Int) : Page(act) {
                     setOnTouchListener { _, e ->
                         if (e.actionMasked == android.view.MotionEvent.ACTION_UP) {
                             val r = IntArray(2); skin.getLocationOnScreen(r)
-                            if (skin.frameRect().contains(e.rawX - r[0], e.rawY - r[1])) skin.swing()
-                            else if (active) act.openNowPlaying() else start()
+                            if (!skin.tap(e.rawX - r[0], e.rawY - r[1])) { if (active) act.openNowPlaying() else start() }
                         }
                         true
                     }
@@ -166,7 +165,6 @@ class ModePage(act: MainActivity, private val kind: Int) : Page(act) {
                     coverJob = launch {
                         val b = s.cover?.let { Img.soft(sized(it, 600)!!, 600) }
                         sk.cover(b, dir)
-                        sk.swing()
                     }
                 }
             }

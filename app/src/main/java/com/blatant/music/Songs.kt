@@ -44,15 +44,52 @@ object BarsClock {
     }
 }
 
-/** The playing song's mark: four square bars that bounce while it plays. */
+/**
+ * The playing song's mark: four square bars that bounce while it plays. The frame loop is
+ * started by the player's events, attach and visibility changes, not by drawing: a draw that
+ * fell on a pause, a buffering spell or a hidden moment used to end the loop for good.
+ */
 class PlayingBars(ctx: Context, private val color: Int, sizeDp: Int = 14) : View(ctx) {
     private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = this@PlayingBars.color }
     private val f1 = floatArrayOf(1.7f, 2.3f, 1.9f, 2.6f)
     private val f2 = floatArrayOf(3.1f, 2.9f, 3.7f, 3.3f)
     private val ph = floatArrayOf(0f, 1.9f, 3.7f, 5.2f)
-    private val tick = Runnable { invalidate() }
+    private var looping = false
+    private val frame = object : Runnable {
+        override fun run() {
+            looping = false
+            if (!shouldRun()) return
+            invalidate()
+            looping = true
+            postOnAnimationDelayed(this, 16)
+        }
+    }
+    private val onPlayer: () -> Unit = { BarsClock.sync(); kick() }
 
     init { layoutParams = ViewGroup.LayoutParams(sizeDp.dp, sizeDp.dp) }
+
+    private fun shouldRun() = isAttachedToWindow && windowVisibility == VISIBLE && isShown && player.playing && !player.buffering
+
+    private fun kick() {
+        if (!looping && shouldRun()) { looping = true; postOnAnimation(frame) }
+        invalidate()
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        player.listeners += onPlayer
+        kick()
+    }
+
+    override fun onVisibilityAggregated(isVisible: Boolean) {
+        super.onVisibilityAggregated(isVisible)
+        kick()
+    }
+
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        kick()
+    }
 
     override fun onDraw(canvas: Canvas) {
         BarsClock.sync()
@@ -67,11 +104,12 @@ class PlayingBars(ctx: Context, private val color: Int, sizeDp: Int = 14) : View
             val x = x0 + i * (w + gap)
             canvas.drawRect(x, bottom - h, x + w, bottom, p)
         }
-        if (player.playing && !player.buffering && isShown) postDelayed(tick, 33)
     }
 
     override fun onDetachedFromWindow() {
-        removeCallbacks(tick)
+        removeCallbacks(frame)
+        looping = false
+        player.listeners -= onPlayer
         super.onDetachedFromWindow()
     }
 }
@@ -482,6 +520,61 @@ class PlaylistItem(private val act: MainActivity, private val p: Playlist, priva
 /** A list of playlists as one block (see [PlaylistItem]). */
 fun MainActivity.playlistBlock(lists: List<Playlist>): List<Item> =
     lists.mapIndexed { i, p -> PlaylistItem(this, p, card = true, first = i == 0, last = i == lists.size - 1) }
+
+/** A row shaped like [playlistRow]: cover, name, a muted line; [tap] gets the cover for the page opening. */
+fun MainActivity.coverRow(cover: String?, title: String, sub: String, card: Boolean, first: Boolean, last: Boolean, tap: (View) -> Unit): View = row {
+    setPadding(if (card) 10.dp else 14.dp, 0, if (card) 10.dp else 14.dp, 0)
+    if (card) background = GroupBg(C.surface, first, last)
+    val c = CoverView(context, 46)
+    c.set(cover)
+    addView(c, linLp(46.dp, 46.dp))
+    addView(col {
+        addView(text(title, 14f, C.fg, lines = 1), linLp())
+        if (sub.isNotEmpty()) addView(text(sub, 12f, C.muted, lines = 1), linLp().apply { topMargin = 3.dp })
+    }, linLp(0, WRAP, 1f).apply { marginStart = 12.dp })
+    layoutParams = ViewGroup.LayoutParams(MATCH, if (card) 62.dp else 60.dp)
+    tapShade({ tap(c) })
+}
+
+/** An album row: "artist · year · N songs"; opens the album. */
+class AlbumItem(private val act: MainActivity, private val a: Album, private val card: Boolean = false,
+                private val first: Boolean = true, private val last: Boolean = true) : Item(if (card) 113 else 112) {
+    override fun create(parent: ViewGroup): View = FrameLayout(parent.context).apply {
+        layoutParams = ViewGroup.LayoutParams(MATCH, if (card) 64.dp else 60.dp)
+        if (card) setPadding(14.dp, 0, 14.dp, 0)
+    }
+    override fun bind(v: View, pos: Int) {
+        val f = v as FrameLayout
+        f.removeAllViews()
+        val sub = listOfNotNull(a.artist, a.year, if (a.count > 0) L("${a.count} songs", "${a.count}首") else null).joinToString(" · ")
+        f.addView(act.coverRow(a.cover, a.name, sub, card, first, last) { act.openAlbum(a, it) }, FrameLayout.LayoutParams(MATCH, MATCH))
+    }
+}
+
+/** An artist row: alias, album and song counts; opens the artist. */
+class ArtistItem(private val act: MainActivity, private val a: ArtistCard, private val card: Boolean = false,
+                 private val first: Boolean = true, private val last: Boolean = true) : Item(if (card) 115 else 114) {
+    override fun create(parent: ViewGroup): View = FrameLayout(parent.context).apply {
+        layoutParams = ViewGroup.LayoutParams(MATCH, if (card) 64.dp else 60.dp)
+        if (card) setPadding(14.dp, 0, 14.dp, 0)
+    }
+    override fun bind(v: View, pos: Int) {
+        val f = v as FrameLayout
+        f.removeAllViews()
+        val sub = listOfNotNull(
+            a.alias,
+            if (a.albums > 0) L("${a.albums} albums", "${a.albums}张专辑") else null,
+            if (a.songs > 0) L("${a.songs} songs", "${a.songs}首") else null,
+        ).joinToString(" · ")
+        f.addView(act.coverRow(a.pic, a.name, sub, card, first, last) { act.openArtist(a, it) }, FrameLayout.LayoutParams(MATCH, MATCH))
+    }
+}
+
+fun MainActivity.albumBlock(l: List<Album>): List<Item> =
+    l.mapIndexed { i, a -> AlbumItem(this, a, card = true, first = i == 0, last = i == l.size - 1) }
+
+fun MainActivity.artistBlock(l: List<ArtistCard>): List<Item> =
+    l.mapIndexed { i, a -> ArtistItem(this, a, card = true, first = i == 0, last = i == l.size - 1) }
 
 // MARK: song actions
 

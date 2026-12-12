@@ -17,8 +17,8 @@ android {
         applicationId = "com.blatant.music"
         minSdk = 33
         targetSdk = 34
-        versionCode = 40
-        versionName = "2.2.3"
+        versionCode = 43
+        versionName = "2.4.1"
     }
 
     lint {

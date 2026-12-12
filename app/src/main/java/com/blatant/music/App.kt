@@ -36,6 +36,7 @@ class MusicApp : Application() {
         Img.init(this)
         DiskCache.init(this)
         Account.init()
+        Dress.restore()
     }
 
     companion object {

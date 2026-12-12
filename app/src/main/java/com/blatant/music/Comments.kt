@@ -1,8 +1,16 @@
 package com.blatant.music
 
+import android.annotation.SuppressLint
 import android.view.Gravity
+import android.view.MotionEvent
+import android.view.VelocityTracker
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
+import androidx.dynamicanimation.animation.FloatValueHolder
+import androidx.dynamicanimation.animation.SpringAnimation
+import androidx.dynamicanimation.animation.SpringForce
+import kotlin.math.abs
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -45,7 +53,7 @@ fun MainActivity.commentView(c: Comment, hideReplyTo: Boolean = false, onLike: (
 }
 
 /** A song's comments: recommended, hot or newest; like, reply, read the replies, write one. */
-class CommentsPage(act: MainActivity, private val song: Song) : Page(act) {
+class CommentsPage(act: MainActivity, private val song: Song, private val close: (() -> Unit)? = null) : Page(act) {
     override val showBars = false
     private var sort = 1
     private val items = ArrayList<Comment>()
@@ -57,7 +65,7 @@ class CommentsPage(act: MainActivity, private val song: Song) : Page(act) {
     private var total = 0
     private var run = 0
     private var replyTo: Comment? = null
-    private val list = Rv(act)
+    val list = Rv(act)
     private val adapter = Items()
     private val count = act.text("", 13f, C.muted)
     private val field = EditText(act)
@@ -72,7 +80,15 @@ class CommentsPage(act: MainActivity, private val song: Song) : Page(act) {
         })
         load(first = true)
         return act.col {
-            addView(act.topBar(L("Comments", "评论"), count))
+            // in the panel over the player: a chevron that lowers the comments instead of Back
+            val c = close
+            addView(if (c == null) act.topBar(L("Comments", "评论"), count) else act.row {
+                setPadding(4.dp, Insets.top, 6.dp, 0)
+                addView(context.icon(Ico.down, 26, C.fg, 11).apply { pressable(0.85f) { c() } })
+                addView(context.text(L("Comments", "评论"), 17f, C.fg, bold = true, lines = 1), linLp(0, WRAP, 1f))
+                addView(count)
+                layoutParams = LinearLayout.LayoutParams(MATCH, Insets.top + 52.dp)
+            })
             addView(act.row {
                 setPadding(14.dp, 0, 14.dp, 8.dp)
                 val c = CoverView(context, 44); c.set(song.cover)
@@ -228,6 +244,139 @@ class CommentsPage(act: MainActivity, private val song: Song) : Page(act) {
                 if (to == null) { sort = 3; run++; loading = false; load(first = true) }
             } catch (e: Exception) { toast(e.message ?: L("Failed", "失败")) }
             sending = false
+        }
+    }
+}
+
+/**
+ * The comments rising from the bottom over the full player (or Heartbeat / Roaming), pushing it
+ * up out of the screen as they come: one spring moves both, so the two stay joined at the seam.
+ * The chevron, Back, or a pull down on the header (or on the list once it is at its top) brings
+ * the player back down the same way. [rest] (true once the player is fully hidden) lets its
+ * skin stop drawing meanwhile.
+ */
+class CommentsPanel(act: MainActivity, song: Song, private val host: View, private val rest: (Boolean) -> Unit) : Overlay(act) {
+    private val page = CommentsPage(act, song) { dismiss() }
+    /** The panel's distance from the top: the host's height when closed, 0 when open. */
+    private var y = 0f
+    private var anim: SpringAnimation? = null
+    private var closing = false
+    private var rested = false
+    private val full get() = host.height.toFloat().coerceAtLeast(1f)
+    private val relift = View.OnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
+        if (bottom - top != oldBottom - oldTop && view.parent != null && !closing && anim?.isRunning != true) place(y)
+    }
+
+    override val view: FrameLayout = object : FrameLayout(act) {
+        private var y0 = 0f
+        private var x0 = 0f
+        private var downY = 0f
+        private var drag = false
+        private var vt: VelocityTracker? = null
+        private val slop = ViewConfiguration.get(act).scaledTouchSlop
+
+        /** The header (bar, song row, tabs) always pulls; the list only from its top. */
+        private fun canPull(localY: Float) = localY < Insets.top + 144.dp || !page.list.canScrollVertically(-1)
+
+        override fun onInterceptTouchEvent(e: MotionEvent): Boolean {
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    y0 = e.rawY; x0 = e.rawX; downY = e.y; drag = false
+                    vt?.recycle(); vt = VelocityTracker.obtain(); vt?.addMovement(e)
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    vt?.addMovement(e)
+                    val dy = e.rawY - y0
+                    if (!closing && dy > slop && dy > abs(e.rawX - x0) * 1.4f && canPull(downY)) {
+                        drag = true
+                        y0 = e.rawY
+                        anim?.cancel()
+                        act.hideKeyboard(this)
+                        setRest(false)
+                        return true
+                    }
+                }
+            }
+            return false
+        }
+
+        @SuppressLint("ClickableViewAccessibility")
+        override fun onTouchEvent(e: MotionEvent): Boolean {
+            vt?.addMovement(e)
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { y0 = e.rawY; downY = e.y }
+                MotionEvent.ACTION_MOVE -> if (drag) place(e.rawY - y0)
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (drag) {
+                    drag = false
+                    vt?.computeCurrentVelocity(1000)
+                    val v = vt?.yVelocity ?: 0f
+                    if (y > 120.dp || v > 700 * density) dismiss(v) else move(0f, v) { setRest(true) }
+                }
+            }
+            return true
+        }
+    }
+
+    init {
+        view.background = PageBg()
+        view.isClickable = true
+        view.addView(page.view, FrameLayout.LayoutParams(MATCH, MATCH))
+        // the keyboard changes the host's height: keep it lifted by all of it, not by the old height
+        host.addOnLayoutChangeListener(relift)
+    }
+
+    /** Both at once: the panel [to] px from the top, the host lifted by what the panel covers. */
+    private fun place(to: Float) {
+        y = to.coerceIn(0f, full)
+        view.translationY = y
+        host.translationY = y - full
+    }
+
+    private fun move(to: Float, velocity: Float = 0f, end: () -> Unit) {
+        anim?.cancel()
+        anim = SpringAnimation(FloatValueHolder(y)).apply {
+            spring = SpringForce(to).setStiffness(340f).setDampingRatio(0.9f)
+            setStartVelocity(velocity)
+            addUpdateListener { _, v, _ -> place(v) }
+            addEndListener { _, canceled, _, _ -> if (!canceled) end() }
+            start()
+        }
+    }
+
+    private fun setRest(r: Boolean) {
+        if (r == rested) return
+        rested = r
+        rest(r)
+    }
+
+    override fun show() {
+        super.show()
+        page.onShow()
+        act.lightBars(!isDark)
+        y = screenH.toFloat()
+        view.translationY = y
+        view.post {
+            y = full
+            place(y)
+            move(0f) { setRest(true) }
+        }
+    }
+
+    override fun dismiss() = dismiss(0f)
+
+    private fun dismiss(velocity: Float) {
+        if (closing || view.parent == null) return
+        closing = true
+        act.hideKeyboard(view)
+        setRest(false)
+        page.onHide()
+        // the player and the mode pages are dark: light bar icons again
+        if (act.overlays.any { it is NowPlaying }) act.lightBars(false) else act.top()?.let { act.applyChrome(it) }
+        move(full, velocity) {
+            host.removeOnLayoutChangeListener(relift)
+            host.translationY = 0f
+            close()
+            page.onClose()
         }
     }
 }
